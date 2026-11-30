@@ -2,7 +2,7 @@
 #ifndef MOS_BUNDLE_H
 #define MOS_BUNDLE_H
 #define MOS_BUNDLE_NAME "morseos-fh"
-#define MOS_VERSION "0.8.17-fh2"
+#define MOS_VERSION "0.8.17-fh3"
 #define MOS_HAVE_DISPLAY 1
 #define MOS_HAVE_FONT 1
 #define MOS_HAVE_MORSE 1

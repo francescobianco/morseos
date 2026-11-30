@@ -10,6 +10,12 @@
 //   25 01 / 25 00  emergency exit on the touch key on / off (on at boot)
 //   50 01          start MorseOS (until the next reset). The touch key then feeds it.
 //   51 t0 t1 t2 t3 set the clock: local time in seconds since 1970, little-endian
+//   60 dd cc       I2C scan, SDA Pdd, SCL Pcc: notifies 60, each address that answers, ff
+//                  (60 ee ff: a line stays low, not a bus)
+//   61 dd cc aa rr nn  read nn (1..16) registers from rr of device aa: notifies 61 then the
+//                  bytes, or 61 ee on no answer
+//   62 dd cc aa rr vv  write vv to register rr: notifies 62 00, or 62 ee
+//                  I2C pins allowed: P11 P16 P17 P18 P20 P24 P26 P27 P32 P33
 //   7f a5 / 7f 5a  hang / processor exception in the main loop, to test the watchdog
 //   40..45         drawing, as in firmware/demo (40 init, 41 raw command, 42 fill, 43 window,
 //                  44 pixels, 45 notifies 45 once drawn); MorseOS pauses while they run
@@ -27,6 +33,7 @@
 #include "mos.h"
 #include "rtc.h"
 #include "battery.h"
+#include "i2cbb.h"
 
 #define OTA_MODE_REG (*(volatile uint32_t *)0x4000f034)
 #define MS_TO_TICKS(ms) ((ms) * 8 / 5)   // hal_systick() counts 625 us slots
@@ -51,6 +58,7 @@ static volatile bool want_pulse;
 static volatile uint8 pulse_number, pulse_level;
 static volatile uint16 pulse_ms;
 static volatile uint32_t time_value;
+static volatile uint8 i2c_cmd[6], i2c_len;   // pending 60..62 command, i2c_len 0 = none
 
 static bool pulsing;
 static gpio_pin_e pulse_pin;
@@ -90,6 +98,10 @@ __attribute__((noinline)) __ATTR_SECTION_SRAM__ static void on_command(const uin
     } else if (data[0] == 0x51 && len == 5) {
         time_value = data[1] | data[2] << 8 | data[3] << 16 | (uint32_t)data[4] << 24;
         want_time = true;
+    } else if (data[0] >= 0x60 && data[0] <= 0x62 && len <= 6 && !i2c_len) {
+        for (uint8 i = 0; i < len; i++)
+            i2c_cmd[i] = data[i];
+        i2c_len = len;
     } else if (data[0] == 0x7f && len == 2 && data[1] == 0xa5) {
         want_hang = true;
     } else if (data[0] == 0x7f && len == 2 && data[1] == 0x5a) {
@@ -154,19 +166,65 @@ static bool draw_step(void) {
     return false;
 }
 
-// ---- battery report for command 23
+// ---- replies: notified one byte per pass of the main loop, the link has few buffers
 
-static uint8 report[4];
-static uint8 report_next = sizeof(report);
+static uint8 out[128];
+static uint8 out_len, out_next;
+
+static void out_put(uint8 b) {
+    if (out_len < sizeof(out))
+        out[out_len++] = b;
+}
 
 static void measure_power(void) {
     battery_update();
     uint32_t pin_mv = battery_mv() ? battery_mv() * 10000 / 55454 : 0xffff;
-    report[0] = 0x23;
-    report[1] = pin_mv;
-    report[2] = pin_mv >> 8;
-    report[3] = battery_charging();
-    report_next = 0;
+    out_put(0x23);
+    out_put(pin_mv);
+    out_put(pin_mv >> 8);
+    out_put(battery_charging());
+}
+
+// ---- I2C, commands 60..62
+
+static int i2c_pin(uint8 number) {
+    static const uint8 ok[] = {11, 16, 17, 18, 20, 24, 26, 27, 32, 33};
+    for (uint32_t i = 0; i < sizeof(ok); i++)
+        if (ok[i] == number)
+            return pin_of(number);
+    return -1;
+}
+
+static void i2c_run(const uint8 *c, uint8 len) {
+    int sda = len >= 3 ? i2c_pin(c[1]) : -1, scl = len >= 3 ? i2c_pin(c[2]) : -1;
+    out_put(c[0]);
+    if (sda < 0 || scl < 0 || sda == scl) {
+        out_put(0xee);
+        out_put(0xfe);   // refused
+        return;
+    }
+    if (!i2cbb_begin((gpio_pin_e)sda, (gpio_pin_e)scl)) {
+        out_put(0xee);
+        if (c[0] == 0x60)
+            out_put(0xff);
+    } else if (c[0] == 0x60 && len == 3) {
+        for (uint8 a = 0x08; a < 0x78; a++)
+            if (i2cbb_probe(a))
+                out_put(a);
+        out_put(0xff);
+    } else if (c[0] == 0x61 && len == 6 && c[5] >= 1 && c[5] <= 16) {
+        uint8 buf[16];
+        if (i2cbb_read(c[3], c[4], buf, c[5]))
+            for (uint8 i = 0; i < c[5]; i++)
+                out_put(buf[i]);
+        else
+            out_put(0xee);
+    } else if (c[0] == 0x62 && len == 6) {
+        out_put(i2cbb_write(c[3], c[4], c[5]) ? 0x00 : 0xee);
+    } else {
+        out_put(0xee);
+    }
+    i2cbb_end();
 }
 
 // ---- vibrator and pin pulses
@@ -352,8 +410,16 @@ void app_update(void) {
     if (want_power) {
         want_power = false;
         measure_power();
-    } else if (report_next < sizeof(report)) {
-        svc_event((svc_event_t)report[report_next++]);   // one per pass, the link has few buffers
+    } else if (i2c_len) {
+        uint8 c[6];
+        for (uint8 i = 0; i < i2c_len; i++)
+            c[i] = i2c_cmd[i];
+        i2c_run(c, i2c_len);
+        i2c_len = 0;
+    } else if (out_next < out_len) {
+        svc_event((svc_event_t)out[out_next++]);
+        if (out_next == out_len)
+            out_next = out_len = 0;
     }
     if (want_emergency != 0xff) {
         em_enable(want_emergency);
