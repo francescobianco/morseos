@@ -1,0 +1,53 @@
+# MorseOS emulator. The sources come from bundle.ini through tools/bundle.py, like the firmware:
+# the portable tree at the top of the repository, with this port's modules laid over it.
+CC     ?= gcc
+BUILD  := build
+GEN    := _gen
+BIN    := $(BUILD)/morseos-emu
+
+.DEFAULT_GOAL := $(BIN)
+
+TOP    := ../..
+MODULE_INIS := $(wildcard $(addsuffix /*/*/module.ini,. $(TOP)))
+
+include $(GEN)/bundle.mk
+
+$(GEN)/bundle.mk: bundle.ini $(TOP)/tools/bundle.py $(MODULE_INIS)
+	python3 -I $(TOP)/tools/bundle.py --port . $(TOP) bundle.ini $(GEN)
+
+GTK_CFLAGS := $(shell pkg-config --cflags gtk+-3.0)
+GTK_LIBS   := $(shell pkg-config --libs gtk+-3.0)
+
+CFLAGS += -std=gnu11 -O1 -g -Wall -MMD -MP -pthread -Iemulator/hal -Iemulator -I$(GEN) $(addprefix -I,$(MOS_INC))
+
+SRC := $(MOS_SRC) $(GEN)/apps.c emulator/emu_core.c emulator/emu_script.c emulator/main.c emulator/gui.c
+# sources from the portable tree build under build/top/, the port's under build/
+OBJ := $(patsubst $(TOP)/%.c,$(BUILD)/top/%.o,$(filter $(TOP)/%,$(SRC))) \
+       $(patsubst %.c,$(BUILD)/%.o,$(filter-out $(TOP)/%,$(SRC)))
+
+$(BIN): $(OBJ)
+	$(CC) -pthread -o $@ $^ $(GTK_LIBS)
+
+$(BUILD)/emulator/main.o $(BUILD)/emulator/gui.o: CFLAGS += $(GTK_CFLAGS)
+
+$(BUILD)/top/%.o: $(TOP)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(BUILD)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+.PHONY: run test clean
+run: $(BIN)
+	$(BIN)
+
+test: $(BIN)
+	@mkdir -p $(BUILD)/shots
+	$(BIN) --headless --script tests/smoke.emu > $(BUILD)/smoke.log || { cat $(BUILD)/smoke.log; exit 1; }
+	@echo "smoke test OK, schermate in $(BUILD)/shots"
+
+clean:
+	rm -rf $(BUILD) $(GEN)
+
+-include $(OBJ:.o=.d)
