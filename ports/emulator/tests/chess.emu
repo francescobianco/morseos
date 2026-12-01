@@ -1,0 +1,47 @@
+# GIOCHI > SCACCHI: open it, play two moves, a refusal, and leave.
+time 2026-12-01 21:00:00
+battery 3900 0
+wait 200
+type TAN
+expect W TAN
+wait 300
+# INFO -> STRUMENTI -> GIOCHI, open it, open SCACCHI
+press 100
+wait 100
+press 100
+wait 100
+press 900
+wait 200
+press 900
+wait 1500
+shot build/shots/chess-01-start.png
+
+# E4: one move, shown green
+type E4
+wait 1200
+shot build/shots/chess-02-e4.png
+# long press plays it, the engine answers
+press 1800
+wait 3000
+shot build/shots/chess-03-reply.png
+
+# a square no piece can reach: refused
+type E6
+wait 1200
+shot build/shots/chess-04-refused.png
+
+# knight: NF3
+type NF3
+wait 1200
+shot build/shots/chess-05-nf3.png
+press 1800
+wait 3000
+shot build/shots/chess-06-reply.png
+
+# leave, come back: the game is still there
+press 3200
+wait 300
+press 900
+wait 1500
+shot build/shots/chess-07-back.png
+quit

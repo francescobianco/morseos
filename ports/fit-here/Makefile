@@ -8,7 +8,7 @@ TARGET     = fh_morseos
 SRC        = main.c port/lcd_phy.c port/system.c port/apps.c port/i2cbb.c \
              mos/core/ui/mos.c mos/lib/morse/morse.c mos/lib/font/font.c mos/lib/icons/icons.c \
              mos/lib/aafont/aafont.c mos/apps/face/face.c mos/apps/info/info.c \
-             mos/apps/practice/practice.c
+             mos/apps/practice/practice.c mos/lib/chess_engine/chess.c mos/apps/chess/chess_app.c
 LIB_SRC    = ble/services.c wallclock/wallclock.c
 SDK_EXTRA  = components/driver/adc/adc.c
 BLE        = 1
@@ -17,7 +17,7 @@ SYS_CLK    = SYS_CLK_XTAL_16M
 DEBUG_INFO = 0
 include $(MK)
 INCLUDES += -Iport $(addprefix -I$(MOS)/,core/ui lib/morse lib/font lib/icons lib/aafont \
-            lib/rtc lib/battery apps/face)
+            lib/rtc lib/battery apps/face lib/chess_engine)
 
 $(BUILD_DIR)/app/mos/%.o: $(MOS)/%.c
 	@mkdir -p $(dir $@)

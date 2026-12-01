@@ -38,14 +38,22 @@ $(BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-.PHONY: run test clean
+.PHONY: run test chess-test clean
 run: $(BIN)
 	$(BIN)
 
 test: $(BIN)
 	@mkdir -p $(BUILD)/shots
 	$(BIN) --headless --script tests/smoke.emu > $(BUILD)/smoke.log || { cat $(BUILD)/smoke.log; exit 1; }
+	$(BIN) --headless --script tests/chess.emu > $(BUILD)/chess.log || { cat $(BUILD)/chess.log; exit 1; }
 	@echo "smoke test OK, schermate in $(BUILD)/shots"
+
+# lib/chess_engine on the host: perft of the standard positions, a mate in one, a timed search
+chess-test:
+	@mkdir -p $(BUILD)
+	$(CC) -O2 -Wall -W -std=gnu11 -Iemulator/hal -I$(TOP)/lib/chess_engine -include stdint.h \
+		$(TOP)/lib/chess_engine/chess.c $(TOP)/lib/chess_engine/test/perft.c -o $(BUILD)/chess-perft
+	$(BUILD)/chess-perft
 
 clean:
 	rm -rf $(BUILD) $(GEN)
