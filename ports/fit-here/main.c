@@ -10,6 +10,13 @@
 //   25 01 / 25 00  emergency exit on the touch key on / off (on at boot)
 //   50 01          start MorseOS (until the next reset). The touch key then feeds it.
 //   51 t0 t1 t2 t3 set the clock: local time in seconds since 1970, little-endian
+//   52 hh mm dd    alarm at hh:mm (binary), days dd: bit 0 Monday .. bit 6 Sunday, 7f every day,
+//                  00 once; same time = change its days. Notifies 52 00, or 52 ee (full, bad)
+//   53 hh mm       remove that alarm: notifies 53 00, or 53 ee (not found)
+//   54             remove all alarms: notifies 54 00
+//   55             list: notifies 55, hh mm dd for each alarm (by time), ff
+//                  Alarms (at most 8) live in RAM: lost on reset, and they ring only once the
+//                  clock is set. Ringing: SVEGLIA, a vibration every 1.5 s, a touch stops it.
 //   60 dd cc       I2C scan, SDA Pdd, SCL Pcc: notifies 60, each address that answers, ff
 //                  (60 ee ff: a line stays low, not a bus)
 //   61 dd cc aa rr nn  read nn (1..16) registers from rr of device aa: notifies 61 then the
@@ -34,6 +41,8 @@
 #include "rtc.h"
 #include "battery.h"
 #include "i2cbb.h"
+#include "alarms.h"
+#include "alarm.h"
 
 #define OTA_MODE_REG (*(volatile uint32_t *)0x4000f034)
 #define MS_TO_TICKS(ms) ((ms) * 8 / 5)   // hal_systick() counts 625 us slots
@@ -59,6 +68,7 @@ static volatile uint8 pulse_number, pulse_level;
 static volatile uint16 pulse_ms;
 static volatile uint32_t time_value;
 static volatile uint8 i2c_cmd[6], i2c_len;   // pending 60..62 command, i2c_len 0 = none
+static volatile uint8 alarm_cmd[4], alarm_len;   // pending 52..55 command, 0 = none
 
 static bool pulsing;
 static gpio_pin_e pulse_pin;
@@ -98,6 +108,10 @@ __attribute__((noinline)) __ATTR_SECTION_SRAM__ static void on_command(const uin
     } else if (data[0] == 0x51 && len == 5) {
         time_value = data[1] | data[2] << 8 | data[3] << 16 | (uint32_t)data[4] << 24;
         want_time = true;
+    } else if (data[0] >= 0x52 && data[0] <= 0x55 && len <= 4 && !alarm_len) {
+        for (uint8 i = 0; i < len; i++)
+            alarm_cmd[i] = data[i];
+        alarm_len = len;
     } else if (data[0] >= 0x60 && data[0] <= 0x62 && len <= 6 && !i2c_len) {
         for (uint8 i = 0; i < len; i++)
             i2c_cmd[i] = data[i];
@@ -225,6 +239,32 @@ static void i2c_run(const uint8 *c, uint8 len) {
         out_put(0xee);
     }
     i2cbb_end();
+}
+
+// ---- alarms, commands 52..55 (run here, in the main loop, which also checks them)
+
+static void alarm_run(const uint8 *c, uint8 len) {
+    int ok = 0;
+    out_put(c[0]);
+    if (c[0] == 0x52 && len == 4 && c[1] < 24 && c[2] < 60 && c[3] <= ALARMS_DAILY) {
+        ok = alarms_set(c[1], c[2], c[3]) == 0;
+    } else if (c[0] == 0x53 && len == 3) {
+        ok = alarms_del(c[1], c[2]) == 0;
+    } else if (c[0] == 0x54 && len == 1) {
+        alarms_clear();
+        ok = 1;
+    } else if (c[0] == 0x55 && len == 1) {
+        for (int i = 0; i < alarms_count(); i++) {
+            const alarm_t *a = alarms_get(i);
+            out_put(a->hour);
+            out_put(a->min);
+            out_put(a->days);
+        }
+        out_put(0xff);
+        return;
+    }
+    out_put(ok ? 0x00 : 0xee);
+    mos_dirty = mos_running;   // the bell on the watch face
 }
 
 // ---- vibrator and pin pulses
@@ -378,6 +418,8 @@ static void mos_step(void) {
         mos_wake();
         mos_redraw();
     }
+    if (alarms_due())
+        alarm_ring();
     mos_poll(hal_gpio_read(TOUCH_PIN));
     battery_poll();
 }
@@ -416,6 +458,12 @@ void app_update(void) {
             c[i] = i2c_cmd[i];
         i2c_run(c, i2c_len);
         i2c_len = 0;
+    } else if (alarm_len) {
+        uint8 c[4];
+        for (uint8 i = 0; i < alarm_len; i++)
+            c[i] = alarm_cmd[i];
+        alarm_run(c, alarm_len);
+        alarm_len = 0;
     } else if (out_next < out_len) {
         svc_event((svc_event_t)out[out_next++]);
         if (out_next == out_len)
