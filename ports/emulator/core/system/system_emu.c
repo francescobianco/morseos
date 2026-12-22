@@ -7,7 +7,9 @@
 #include <ctype.h>
 
 #include "mos.h"
+#ifdef MOS_HAVE_MORSE
 #include "morse.h"
+#endif
 #include "st7735.h"
 #include "drivers/5316/clock.h"
 #include "emu.h"
@@ -50,6 +52,10 @@ static void notify(const u8 *p, int len) {
 }
 
 /* ------------------------------------------------------------------ automatic keyer */
+
+#ifndef MOS_HAVE_MORSE   /* ui = watch: nothing to type */
+#define keyer_level() 0
+#else
 
 typedef struct { u8 level; u16 ms; } seg_t;
 
@@ -101,6 +107,8 @@ static int keyer_level(void) {
     return segs[iseg].level;
 }
 
+#endif
+
 /* ------------------------------------------------------------------ link and commands */
 
 static int connected, rssi_dbm = -60, name_pending;
@@ -129,10 +137,12 @@ static void do_commands(void) {
     char s[200];
     while (emu_next_cmd(&type, s, sizeof(s), v)) {
         switch (type) {
+#ifdef MOS_HAVE_MORSE
         case EMU_SPEED:
             morse_set_speed(v[0]);
             emu_log("velocita %d, soglia punto %u ms", morse_speed(), (unsigned)morse_threshold_ms());
             break;
+#endif
         case EMU_CONNECT:
             connected = 1;
             mos_set_connected(1);
@@ -176,9 +186,12 @@ static void do_commands(void) {
             break;
 #endif
         case EMU_TYPE:
+#ifdef MOS_HAVE_MORSE
             emu_log("digito: %s", s);
             keyer_start(s);
-            if (!keyer_on) emu_typing_done();
+            if (!keyer_on)
+#endif
+                emu_typing_done();
             break;
         }
     }
@@ -293,7 +306,9 @@ void emu_step(void) {
 
     st.booted = 1;
     st.screen_on = mos_screen_on();
+#ifdef MOS_HAVE_MORSE
     st.speed = morse_speed();
     st.threshold_ms = morse_threshold_ms();
+#endif
     emu_status_publish(&st);
 }

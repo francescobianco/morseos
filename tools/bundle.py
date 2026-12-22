@@ -27,6 +27,8 @@ Module descriptor (<root>/<group>/<name>/module.ini):
   menu        = MENU               (apps: which menu, empty = not in a menu)
   label       = LABEL              (apps: box label)
   entry       = app_<name>         (apps: name of the C descriptor, default app_<name>)
+  [<option>=<value>]               (optional) keys that replace those of [module] when the
+                                   bundle has that option, e.g. [ui=watch] in core/ui
 
 A library that no selected module depends on is left out, together with its sources,
 RAM and GATT services.
@@ -53,6 +55,7 @@ import sys
 GROUPS = ("core", "lib", "apps")
 OPTIONS = {
     "clock": ("font", "segments"),  # watch face digits (apps/face)
+    "ui": ("morse", "watch"),       # core/ui: Morse and menus, or the watch face alone
 }
 
 
@@ -65,7 +68,7 @@ def words(v):
     return [w for w in v.replace(",", " ").split() if w]
 
 
-def load_modules(project, port=None, base=None):
+def load_modules(project, port=None, base=None, opts=None):
     base = base or port or project
     roots = [r for r in (port, project) if r]
     mods = {}
@@ -87,7 +90,10 @@ def load_modules(project, port=None, base=None):
             cp.read(ini)
             if "module" not in cp:
                 die(f"{ini}: no [module] section")
-            m = cp["module"]
+            m = dict(cp["module"])
+            for k, v in (opts or {}).items():
+                if f"{k}={v}" in cp:
+                    m.update(cp[f"{k}={v}"])
             if name in mods:
                 die(f"module {name} defined twice")
             def find(src):
@@ -134,10 +140,19 @@ def resolve(mods, wanted):
 
 
 def generate(project, manifest, out, port=None, base=None):
-    mods = load_modules(project, port, base)
     cp = configparser.ConfigParser(inline_comment_prefixes=(";", "#"))
     if not cp.read(manifest):
         die(f"cannot read {manifest}")
+    opts = {k: v[0] for k, v in OPTIONS.items()}
+    sec = cp["options"] if "options" in cp else {}
+    for k in sec:
+        v = sec[k].strip().lower()
+        if k not in OPTIONS:
+            die(f"{manifest}: unknown option '{k}' (known: {', '.join(OPTIONS)})")
+        if v not in OPTIONS[k]:
+            die(f"{manifest}: {k} = {v!r}: use {' or '.join(OPTIONS[k])}")
+        opts[k] = v
+    mods = load_modules(project, port, base, opts)
     bundle = cp["bundle"] if "bundle" in cp else {}
     name = bundle.get("name", "morseos")
     version = bundle.get("version", "0.0")
@@ -173,15 +188,6 @@ def generate(project, manifest, out, port=None, base=None):
         band = "0"
     if band not in ("0", "1", "2"):
         die(f"{manifest}: band = {hw.get('band')!r}: use auto, 1 or 2")
-    opts = {k: v[0] for k, v in OPTIONS.items()}
-    sec = cp["options"] if "options" in cp else {}
-    for k in sec:
-        v = sec[k].strip().lower()
-        if k not in OPTIONS:
-            die(f"{manifest}: unknown option '{k}' (known: {', '.join(OPTIONS)})")
-        if v not in OPTIONS[k]:
-            die(f"{manifest}: {k} = {v!r}: use {' or '.join(OPTIONS[k])}")
-        opts[k] = v
     cores = [n for n, m in mods.items() if m["type"] == "core"]
     order = resolve(mods, cores + selected)
 

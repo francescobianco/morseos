@@ -6,6 +6,8 @@
  *   segments  the 7-segment digits of MorseOS 0.3-0.6
  * Holding the key past the reset threshold clears the input: the text line turns red and a
  * wiper sweeps it away from right to left (mos_wipe).
+ * With [options] ui = watch there is no Morse: the lines below the date stay black, and the
+ * screen goes dark after 5 s.
  */
 #include "mos.h"
 #include "battery.h"
@@ -206,7 +208,9 @@ static void draw_time(void) {
     last_min = t.min;
 }
 
+#ifndef MOS_OPT_UI_WATCH
 static void word(const char *w);
+#endif
 
 /* full draw, band by band, each pixel written once: no black flash */
 static void draw(void) {
@@ -224,10 +228,14 @@ static void draw(void) {
 #endif
     lcd_fill(0, TIME_Y + TIME_H, lcd.width, 82 - TIME_Y - TIME_H, C_BLACK);
     draw_time();                               /* digits and the date line (82..97) */
+#ifdef MOS_OPT_UI_WATCH
+    lcd_fill(0, 98, lcd.width, 36, C_BLACK);
+#else
     lcd_fill(0, 98, lcd.width, 6, C_BLACK);
     word("");                                  /* 104..119 */
     lcd_fill(0, 120, lcd.width, 6, C_BLACK);
     mos_pattern_at(126, "", C_YELLOW, 1);      /* 126..133 */
+#endif
 #ifdef MOS_HAVE_MOTION
     lcd_fill(0, 134, lcd.width, 6, C_BLACK);
     draw_steps();                              /* 140..148 */
@@ -268,6 +276,11 @@ static void tick(void) {
 #endif
 }
 
+#ifdef MOS_OPT_UI_WATCH
+const mos_app_t app_face = {
+    "face", MOS_F_HOME, 5, 0, draw, tick, 0, 0, 0, 0, 0, 0,
+};
+#else
 static void pattern(const char *pat) { mos_pattern_at(126, pat, C_YELLOW, 1); }
 
 /* letters typed so far: big and white, the end that fits the width */
@@ -293,3 +306,4 @@ static void access(void) {
 const mos_app_t app_face = {
     "face", MOS_F_HOME | MOS_F_MORSE, 15, 0, draw, tick, 0, 0, pattern, word, access, reset,
 };
+#endif

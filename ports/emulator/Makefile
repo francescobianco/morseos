@@ -1,8 +1,11 @@
 # MorseOS emulator. The sources come from bundle.ini through tools/bundle.py, like the firmware:
 # the portable tree at the top of the repository, with this port's modules laid over it.
+# BUNDLE=watch.ini builds another manifest, in its own build-watch/ and _gen-watch/.
 CC     ?= gcc
-BUILD  := build
-GEN    := _gen
+BUNDLE ?= bundle.ini
+SUFFIX := $(if $(filter bundle.ini,$(BUNDLE)),,-$(basename $(notdir $(BUNDLE))))
+BUILD  := build$(SUFFIX)
+GEN    := _gen$(SUFFIX)
 BIN    := $(BUILD)/morseos-emu
 
 .DEFAULT_GOAL := $(BIN)
@@ -12,8 +15,8 @@ MODULE_INIS := $(wildcard $(addsuffix /*/*/module.ini,. $(TOP)))
 
 include $(GEN)/bundle.mk
 
-$(GEN)/bundle.mk: bundle.ini $(TOP)/tools/bundle.py $(MODULE_INIS)
-	python3 -I $(TOP)/tools/bundle.py --port . $(TOP) bundle.ini $(GEN)
+$(GEN)/bundle.mk: $(BUNDLE) $(TOP)/tools/bundle.py $(MODULE_INIS)
+	python3 -I $(TOP)/tools/bundle.py --port . $(TOP) $(BUNDLE) $(GEN)
 
 GTK_CFLAGS := $(shell pkg-config --cflags gtk+-3.0)
 GTK_LIBS   := $(shell pkg-config --libs gtk+-3.0)
@@ -38,7 +41,7 @@ $(BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-.PHONY: run test chess-test clean
+.PHONY: run test test-watch chess-test clean
 run: $(BIN)
 	$(BIN)
 
@@ -48,6 +51,12 @@ test: $(BIN)
 	$(BIN) --headless --script tests/chess.emu > $(BUILD)/chess.log || { cat $(BUILD)/chess.log; exit 1; }
 	@echo "smoke test OK, schermate in $(BUILD)/shots"
 
+# the watch-only bundle: make BUNDLE=watch.ini test-watch
+test-watch: $(BIN)
+	@mkdir -p $(BUILD)/shots
+	$(BIN) --headless --script tests/watch.emu > $(BUILD)/watch.log || { cat $(BUILD)/watch.log; exit 1; }
+	@echo "watch test OK, schermate in $(BUILD)/shots"
+
 # lib/chess_engine on the host: perft of the standard positions, a mate in one, a timed search
 chess-test:
 	@mkdir -p $(BUILD)
@@ -56,6 +65,6 @@ chess-test:
 	$(BUILD)/chess-perft
 
 clean:
-	rm -rf $(BUILD) $(GEN)
+	rm -rf build build-* _gen _gen-*
 
 -include $(OBJ:.o=.d)

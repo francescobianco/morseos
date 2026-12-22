@@ -1,6 +1,8 @@
 # build outputs (ports/*/build, ports/*/_build, ports/*/_gen)
 build/
+build-*/
 _build/
 _gen/
+_gen-*/
 __pycache__/
 .idea/

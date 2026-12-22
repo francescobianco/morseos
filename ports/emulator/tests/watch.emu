@@ -1,0 +1,51 @@
+# The watch-only bundle (watch.ini) on the virtual clock: make BUNDLE=watch.ini test-watch
+time 2026-12-22 21:45:50
+battery 3900 0
+wait 200
+expect-screen on
+shot build-watch/shots/01-quadrante.png
+
+# dark 5 s after the last touch, and nothing is drawn in the dark
+wait 5500
+expect-screen off
+wait 120000
+
+# a touch lights the screen with the time of now; held, it stays on
+down
+wait 300
+expect-screen on
+shot build-watch/shots/02-risveglio-21-47.png
+wait 7000
+expect-screen on
+up
+wait 5500
+expect-screen off
+
+# typing does nothing: no Morse, no menu
+press 600
+press 150
+press 600
+wait 1000
+shot build-watch/shots/03-nessun-menu.png
+
+# emergency exit: held 10 s, released, three taps
+wait 6000
+expect-screen off
+down
+wait 10500
+expect buzz 400
+shot build-watch/shots/04-emergenza.png
+up
+wait 300
+press 100
+wait 300
+press 100
+wait 300
+press 100
+wait 600
+expect AGGIORNATORE
+shot build-watch/shots/05-dopo-emergenza.png
+expect-screen on
+wait 5500
+expect-screen off
+quit
